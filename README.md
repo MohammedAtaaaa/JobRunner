@@ -158,7 +158,6 @@ A real run against PostgreSQL: a visitor queues a job, worker-3 claims it, worke
 
 The dashboard during that run, in order: fresh, killed, reclaimed.
 
-The dashboard during that run, in order: fresh, killed, reclaimed.
 
 ![demo](docs/screenshots/shot-1.jpg)
 
