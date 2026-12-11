@@ -225,3 +225,15 @@ app migrates on startup when `JobRunner__AutoMigrate=true`. The step-by-step is 
 - Dashboard for queue depth, dead letter inspection and manual retry
 - Per-job-type retry policies
 - Distributed tracing
+
+## Live demo: what happens when a worker dies mid-job
+
+Real run against PostgreSQL. A visitor enqueues a job, a worker claims it, that worker is killed while still holding the lease, and another worker reclaims the job once the lease expires and finishes it. Nothing below is rewritten by hand.
+
+```
+11:05:27 PM visitor a visitor enqueued demo.sleep 5s
+11:05:27 PM claim   worker-3 claimed demo.sleep ec162d74 (attempt 1/3)
+11:05:30 PM killed  worker-3 died while running demo.sleep ec162d74; lease left to expire
+11:05:37 PM reclaim worker-2 reclaimed 1 job(s) whose lease had expired
+11:05:37 PM claim   worker-2 claimed demo.sleep ec162d74 (attempt 2/3)
+```
