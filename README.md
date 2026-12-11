@@ -64,6 +64,8 @@ A scheduler service wakes every 5 seconds, finds `RecurringJob` rows whose `Next
 | `POST` | `/recurring` | Create a recurring job (`name`, `cron`, `type`, `payload`) |
 | `GET` | `/recurring` | List recurring jobs |
 
+In demo mode `POST /jobs` and `POST /recurring` return 403. See [Live demo](#live-demo).
+
 Job statuses: `Pending`, `Running`, `Succeeded`, `Failed`, `Dead`.
 
 Demo job types: `demo.sleep` (payload = seconds), `demo.fail` (always throws, for testing retries).
@@ -116,12 +118,103 @@ curl -X POST http://localhost:5238/jobs -H "Content-Type: application/json" \
   -d '{"type":"demo.fail","payload":""}'
 ```
 
+## Live demo
+
+A public copy of this runs on Render (see [APPLY.md](APPLY.md) if the link is not up yet). It is the same
+app, the same schema and the same worker code, plus one route group that stays off unless
+`JobRunner__Demo__Enabled=true`.
+
+What a visitor gets:
+
+- **The queue, live.** Counts per status, the newest 25 jobs, and which worker is holding each running job.
+  The page refreshes every three seconds.
+- **One button that queues a job.** `demo.sleep` for five seconds: it lands as `Pending`, gets claimed,
+  turns `Succeeded`.
+- **One button that kills a worker.** The worker dies while it is holding a job, and the job comes back on
+  its own.
+
+### The kill button is not a simulation
+
+It aborts the task that worker is running, then leaves the row alone: still `Running`, still locked by the
+dead worker, with a lease nobody renews. That is exactly the state a crashed process leaves behind. Nothing
+in the demo rewrites a status to make the page look right.
+
+What follows is the normal recovery path this README already describes: another worker's reclaim query finds
+`Status = 'Running' AND LockedAt < now() - lease`, puts the job back to `Pending`, and claims it again. Watch
+`Attempts` go from `1/3` to `2/3` and the `Worker` column change hands. The event feed on the page shows the
+kill, the reclaim, the new claim and the finish, in order, with timestamps.
+
+### Guardrails
+
+- **Off by default.** Without `JobRunner__Demo__Enabled=true` the `/demo/*` routes answer 404, the dashboard
+  has no demo panel, and the seeder never runs. The committed `appsettings.json` leaves it off.
+- **`POST /jobs`, `POST /recurring` and dashboard retry are locked while the demo is on.** The only way into
+  the queue is `POST /demo/jobs`, which fixes the job type and clamps the duration to 2-10 seconds. A visitor
+  cannot enqueue an arbitrary type, a payload, or a recurring job.
+- **Per-visitor caps.** 6 jobs per 10 minutes per IP, and one kill per 20 seconds. Enforced in memory.
+- **Queue-depth and global caps.** No enqueue while 25 jobs are already pending or running, and at most 20
+  demo enqueues a minute across all visitors.
+- **Seeded history is marked.** On first start the app seeds six finished jobs so the page is never empty.
+  Those rows carry an `IdempotencyKey` of `seed:...`, so the API shows them as seeded.
+- **The database stays small.** Finished jobs are deleted after an hour and the table is capped at 400 rows.
+  A small job is queued every 45 seconds when the queue goes quiet, so the page always has movement.
+
+### Run it locally
+
+```bash
+docker compose up -d
+
+export ConnectionStrings__Default="Host=localhost;Port=5432;Database=jobrunner;Username=jobrunner;Password=jobrunner"
+export JobRunner__AutoMigrate=true
+export JobRunner__Demo__Enabled=true
+export JobRunner__LeaseTimeoutSeconds=10
+
+dotnet run
+```
+
+Then open http://localhost:5238/dashboard.
+
+### Demo configuration
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `JobRunner:Demo:Enabled` | `false` | Turns the demo routes and panel on |
+| `JobRunner:Demo:EnqueuePerVisitor` | `6` | Jobs one IP may queue |
+| `JobRunner:Demo:EnqueueWindowMinutes` | `10` | Window for the per-visitor cap |
+| `JobRunner:Demo:MaxQueueDepth` | `25` | Pending + Running ceiling |
+| `JobRunner:Demo:MaxJobsPerMinute` | `20` | Global enqueue cap |
+| `JobRunner:Demo:KillCooldownSeconds` | `20` | Per-visitor kill cooldown |
+| `JobRunner:Demo:KillJobSeconds` | `12` | Length of the job the kill button queues |
+| `JobRunner:Demo:WorkerRestartSeconds` | `15` | How long a killed worker stays down |
+| `JobRunner:Demo:SeedJobs` | `7` | Seed only if the table is emptier than this |
+| `JobRunner:Demo:KeepAliveSeconds` | `45` | Quiet-queue top-up interval |
+| `JobRunner:Demo:RetentionMinutes` | `60` | Finished jobs are deleted after this |
+| `JobRunner:Demo:MaxStoredJobs` | `400` | Hard cap on rows |
+
+### Demo endpoints
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/demo/state` | Workers, the job each is holding, the event feed, the lease length |
+| `POST` | `/demo/jobs` | Queue one `demo.sleep` job (2-10s) |
+| `POST` | `/demo/kill` | Kill a worker that is holding a job |
+
+All three answer 404 unless the demo is enabled.
+
+## Deploying the demo
+
+`Dockerfile` builds the app, `render.yaml` describes the web service and a free PostgreSQL for it, and the
+app migrates on startup when `JobRunner__AutoMigrate=true`. The step-by-step is in
+[APPLY.md](APPLY.md).
+
 ## Configuration
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `JobRunner:WorkerCount` | `3` | Concurrent workers in the process |
 | `JobRunner:LeaseTimeoutSeconds` | `30` | How long a job lease lasts without a heartbeat |
+| `JobRunner:AutoMigrate` | `false` | Apply EF migrations on startup (for hosts with no pre-deploy hook) |
+| `JobRunner:Demo:Enabled` | `false` | Turns the public demo on. See Live demo above. |
 
 ## Stack
 

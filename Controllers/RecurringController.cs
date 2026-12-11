@@ -1,4 +1,5 @@
 using JobRunner.Api.Data;
+using JobRunner.Api.Demo;
 using JobRunner.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,14 +12,24 @@ namespace JobRunner.Api.Controllers;
 public class RecurringController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly DemoOptions _demo;
 
-    public RecurringController(AppDbContext db) => _db = db;
+    public RecurringController(AppDbContext db, DemoOptions demo)
+    {
+        _db = db;
+        _demo = demo;
+    }
 
     public record CreateRecurringRequest(string Name, string Cron, string Type, string? Payload);
 
     [HttpPost]
     public async Task<IActionResult> Create(CreateRecurringRequest request)
     {
+        // A recurring job is a self-refilling queue. Not something the public demo should accept.
+        if (_demo.Enabled)
+            return StatusCode(StatusCodes.Status403Forbidden,
+                "Recurring jobs are disabled in the public demo.");
+
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Cron))
             return BadRequest("Name and Cron are required.");
 

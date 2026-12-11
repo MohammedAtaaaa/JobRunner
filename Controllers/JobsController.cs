@@ -1,4 +1,5 @@
 using JobRunner.Api.Data;
+using JobRunner.Api.Demo;
 using JobRunner.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -10,14 +11,25 @@ namespace JobRunner.Api.Controllers;
 public class JobsController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly DemoOptions _demo;
 
-    public JobsController(AppDbContext db) => _db = db;
+    public JobsController(AppDbContext db, DemoOptions demo)
+    {
+        _db = db;
+        _demo = demo;
+    }
 
     public record EnqueueRequest(string Type, string? Payload, DateTimeOffset? RunAt, string? IdempotencyKey);
 
     [HttpPost]
     public async Task<IActionResult> Enqueue(EnqueueRequest request)
     {
+        // In the public demo the only way in is /demo/jobs, which fixes the type and the caps.
+        // Left open, this endpoint would let a stranger enqueue anything, in any volume.
+        if (_demo.Enabled)
+            return StatusCode(StatusCodes.Status403Forbidden,
+                "This is the public demo. Enqueue through /demo/jobs so the queue cannot be flooded.");
+
         if (string.IsNullOrWhiteSpace(request.Type))
             return BadRequest("Type is required.");
 

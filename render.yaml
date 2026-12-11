@@ -1,0 +1,54 @@
+# Render blueprint for the public JobRunner demo.
+#
+# In the Render dashboard: New -> Blueprint -> pick this repo. Render reads this file,
+# creates the web service and the database, and deploys.
+#
+# Everything here is on the free plan: 0.1 CPU / 512 MB for the service, a 1 GB Postgres.
+# A free database expires 30 days after creation, so this is a demo, not a home for anything.
+
+services:
+  - type: web
+    name: jobrunner-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: frankfurt
+    healthCheckPath: /dashboard/stats
+    autoDeploy: true
+    envVars:
+      # Render's internal connection string (postgres://...). Program.cs converts it to the
+      # key=value form Npgsql expects.
+      - key: ConnectionStrings__Default
+        fromDatabase:
+          name: jobrunner-demo-db
+          property: connectionString
+
+      # The demo. Without this the /demo routes answer 404 and the dashboard is read-only.
+      - key: JobRunner__Demo__Enabled
+        value: "true"
+
+      # Free instances cannot run a pre-deploy command, so the app migrates on startup.
+      - key: JobRunner__AutoMigrate
+        value: "true"
+
+      - key: JobRunner__WorkerCount
+        value: "3"
+
+      # Short lease so a killed worker's job comes back in about ten seconds instead of thirty.
+      # Keep this below JobRunner__Demo__WorkerRestartSeconds.
+      - key: JobRunner__LeaseTimeoutSeconds
+        value: "10"
+
+      - key: JobRunner__Demo__WorkerRestartSeconds
+        value: "15"
+
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+
+databases:
+  - name: jobrunner-demo-db
+    plan: free
+    region: frankfurt
+    databaseName: jobrunner
+    user: jobrunner
+    postgresMajorVersion: "17"

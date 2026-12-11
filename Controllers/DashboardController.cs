@@ -1,4 +1,5 @@
 using JobRunner.Api.Data;
+using JobRunner.Api.Demo;
 using JobRunner.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -10,8 +11,15 @@ namespace JobRunner.Api.Controllers;
 public class DashboardController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly DemoOptions _demo;
+    private readonly DemoWorkerControl _control;
 
-    public DashboardController(AppDbContext db) => _db = db;
+    public DashboardController(AppDbContext db, DemoOptions demo, DemoWorkerControl control)
+    {
+        _db = db;
+        _demo = demo;
+        _control = control;
+    }
 
     [HttpGet("stats")]
     public async Task<IActionResult> Stats()
@@ -34,6 +42,7 @@ public class DashboardController : ControllerBase
             counts,
             recurringEnabled,
             oldestPendingRunAt = oldestPending,
+            demo = _demo.Enabled,
             serverTimeUtc = DateTimeOffset.UtcNow
         });
     }
@@ -41,6 +50,11 @@ public class DashboardController : ControllerBase
     [HttpPost("jobs/{id:guid}/retry")]
     public async Task<IActionResult> Retry(Guid id)
     {
+        // Retry is a write with no limit on it, so the public demo does not offer it.
+        if (_demo.Enabled)
+            return StatusCode(StatusCodes.Status403Forbidden,
+                "Retry is disabled in the public demo. It is one more thing a stranger could press in a loop.");
+
         var job = await _db.Jobs.FindAsync(id);
 
         if (job is null)
@@ -58,12 +72,15 @@ public class DashboardController : ControllerBase
 
         await _db.SaveChangesAsync();
 
+        _control.Record("retry", $"someone retried {job.Id.ToString("N")[..8]} by hand");
+
         return Ok(job);
     }
 
     [HttpGet]
     [Produces("text/html")]
-    public IActionResult Page() => Content(Html, "text/html");
+    public IActionResult Page() => Content(
+        Html.Replace("__DEMO__", _demo.Enabled ? "true" : "false"), "text/html");
 
     private const string Html = """
 <!DOCTYPE html>
@@ -102,7 +119,32 @@ public class DashboardController : ControllerBase
   button { background:#22293a; color:var(--text); border:1px solid var(--line);
            border-radius:7px; padding:4px 10px; cursor:pointer; font-size:12px; }
   button:hover { background:#2c3548; }
+  button:disabled { opacity:.55; cursor:default; }
   .err { color:var(--dead); max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* demo panel */
+  #demo { display:none; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+          padding:16px; margin-bottom:20px; }
+  #demo .head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  #demo .head b { font-size:14px; }
+  #demo .head span { color:var(--muted); font-size:12px; }
+  .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .danger { background:#3a1618; border-color:#5b2024; color:#ffb4b4; }
+  .danger:hover { background:#4a1b1f; }
+  .msg { color:var(--muted); font-size:12px; flex:1; min-width:200px; }
+  .workers { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .chip { border:1px solid var(--line); border-radius:99px; padding:3px 10px; font-size:12px; color:var(--muted); }
+  .chip.running { border-color:#2b4c7e; color:#9dc0f0; }
+  .chip.idle { border-color:#2b4c3a; color:#9ad8b0; }
+  .chip.down { border-color:#5b2024; color:#ffb4b4; }
+  .feed { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px;
+          border-top:1px solid var(--line); padding-top:10px; }
+  .hide { display:none; }
+  .ev { padding:2px 0; color:var(--muted); }
+  .ev .t { color:#5c657a; margin-right:8px; }
+  .ev .k { display:inline-block; min-width:62px; margin-right:8px; font-weight:600; }
+  .k.killed { color:var(--dead); } .k.reclaim { color:var(--pending); } .k.claim { color:var(--running); }
+  .k.ok { color:var(--ok); } .k.retry { color:var(--failed); } .k.dead { color:var(--dead); }
 </style>
 </head>
 <body>
@@ -111,20 +153,40 @@ public class DashboardController : ControllerBase
 
   <div class="cards" id="cards"></div>
 
+  <div id="demo">
+    <div class="head">
+      <b>Live demo</b>
+      <span>Real queue, real workers, real PostgreSQL. Nothing on this page is animated for show.</span>
+    </div>
+    <div class="row">
+      <button id="btnEnqueue">Enqueue a job</button>
+      <button id="btnKill" class="danger">Kill a worker mid-job</button>
+      <span class="msg" id="demoMsg"></span>
+    </div>
+    <div class="workers" id="workers"></div>
+    <div class="feed" id="feed"></div>
+  </div>
+
   <table>
     <thead>
-      <tr><th>Type</th><th>Status</th><th>Attempts</th><th>Run at</th><th>Last error</th><th></th></tr>
+      <tr><th>Type</th><th>Status</th><th>Attempts</th><th>Worker</th><th>Run at</th><th>Last error</th><th id="retryHead"></th></tr>
     </thead>
     <tbody id="rows"></tbody>
   </table>
 
 <script>
+const DEMO = __DEMO__;
 const ORDER = ["Pending","Running","Succeeded","Failed","Dead"];
 const LABEL = { Pending:"pending", Running:"running", Succeeded:"succeeded", Failed:"failed", Dead:"dead" };
 
 function fmt(ts) {
   if (!ts) return "";
   return new Date(ts).toLocaleTimeString();
+}
+
+function msg(text) {
+  const el = document.getElementById("demoMsg");
+  if (el) el.textContent = text || "";
 }
 
 async function load() {
@@ -146,14 +208,15 @@ async function load() {
   ).join("");
 
   document.getElementById("rows").innerHTML = jobs.map(j => {
-    const canRetry = j.status === "Dead" || j.status === "Failed";
+    const canRetry = !DEMO && (j.status === "Dead" || j.status === "Failed");
     return "<tr>" +
       "<td>" + j.type + "</td>" +
       '<td><span class="pill ' + j.status + '">' + j.status + "</span></td>" +
       "<td>" + j.attempts + "/" + j.maxAttempts + "</td>" +
+      '<td class="mono">' + (j.lockedBy || "") + "</td>" +
       '<td class="mono">' + fmt(j.runAt) + "</td>" +
       '<td class="err" title="' + (j.lastError || "") + '">' + (j.lastError || "") + "</td>" +
-      "<td>" + (canRetry ? '<button onclick="retry(\'' + j.id + '\')">retry</button>' : "") + "</td>" +
+      '<td' + (DEMO ? ' class="hide"' : '') + ">" + (canRetry ? '<button onclick="retry(\'' + j.id + '\')">retry</button>' : "") + "</td>" +
       "</tr>";
   }).join("");
 }
@@ -162,6 +225,69 @@ async function retry(id) {
   const res = await fetch("/dashboard/jobs/" + id + "/retry", { method: "POST" });
   if (!res.ok) alert("Retry failed: " + res.status);
   load();
+}
+
+async function loadDemo() {
+  if (!DEMO) return;
+
+  const res = await fetch("/demo/state");
+  if (!res.ok) return;
+  const s = await res.json();
+
+  document.getElementById("workers").innerHTML = s.workers.map(w => {
+    const cls = w.state === "Running" ? "running" : w.state === "Idle" ? "idle" : "down";
+    const job = w.jobType ? " · " + w.jobType : "";
+    return '<span class="chip ' + cls + '">' + w.id + ' · ' + w.state + job + "</span>";
+  }).join("") + '<span class="chip">lease ' + s.leaseTimeoutSeconds + "s</span>";
+
+  document.getElementById("feed").innerHTML = s.events.map(e =>
+    '<div class="ev"><span class="t">' + new Date(e.at).toLocaleTimeString() + "</span>" +
+    '<span class="k ' + e.kind + '">' + e.kind + "</span>" + e.message + "</div>"
+  ).join("");
+}
+
+async function enqueue() {
+  const btn = document.getElementById("btnEnqueue");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/demo/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seconds: 5 })
+    });
+    const body = await res.json();
+    msg(res.ok ? body.message : (body.error || "Request failed (" + res.status + ")"));
+  } finally {
+    btn.disabled = false;
+    load();
+    loadDemo();
+  }
+}
+
+async function killWorker() {
+  const btn = document.getElementById("btnKill");
+  btn.disabled = true;
+  btn.textContent = "killing...";
+  msg("looking for a worker that is holding a job...");
+  try {
+    const res = await fetch("/demo/kill", { method: "POST" });
+    const body = await res.json();
+    msg(res.ok ? body.message : (body.error || "Request failed (" + res.status + ")"));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Kill a worker mid-job";
+    load();
+    loadDemo();
+  }
+}
+
+if (DEMO) {
+  document.getElementById("demo").style.display = "block";
+  document.getElementById("retryHead").classList.add("hide");
+  document.getElementById("btnEnqueue").addEventListener("click", enqueue);
+  document.getElementById("btnKill").addEventListener("click", killWorker);
+  loadDemo();
+  setInterval(loadDemo, 2000);
 }
 
 load();

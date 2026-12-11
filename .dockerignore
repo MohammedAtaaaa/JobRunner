@@ -1,0 +1,9 @@
+bin/
+obj/
+.git/
+.gitignore
+*.user
+*.http
+appsettings.Development.json
+APPLY.md
+changes.diff
