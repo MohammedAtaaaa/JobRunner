@@ -144,6 +144,20 @@ What follows is the normal recovery path this README already describes: another 
 `Attempts` go from `1/3` to `2/3` and the `Worker` column change hands. The event feed on the page shows the
 kill, the reclaim, the new claim and the finish, in order, with timestamps.
 
+### What it looks like
+
+A real run against PostgreSQL: a visitor queues a job, worker-3 claims it, worker-3 is killed while still holding the lease, and worker-2 reclaims it once the lease expires.
+
+```
+11:05:27 PM visitor a visitor enqueued demo.sleep 5s
+11:05:27 PM claim   worker-3 claimed demo.sleep ec162d74 (attempt 1/3)
+11:05:30 PM killed  worker-3 died while running demo.sleep ec162d74; lease left to expire
+11:05:37 PM reclaim worker-2 reclaimed 1 job(s) whose lease had expired
+11:05:37 PM claim   worker-2 claimed demo.sleep ec162d74 (attempt 2/3)
+```
+
+The dashboard during that run, in order: fresh, killed, reclaimed.
+
 ### Guardrails
 
 - **Off by default.** Without `JobRunner__Demo__Enabled=true` the `/demo/*` routes answer 404, the dashboard
@@ -226,14 +240,3 @@ app migrates on startup when `JobRunner__AutoMigrate=true`. The step-by-step is 
 - Per-job-type retry policies
 - Distributed tracing
 
-## Live demo: what happens when a worker dies mid-job
-
-Real run against PostgreSQL. A visitor enqueues a job, a worker claims it, that worker is killed while still holding the lease, and another worker reclaims the job once the lease expires and finishes it. Nothing below is rewritten by hand.
-
-```
-11:05:27 PM visitor a visitor enqueued demo.sleep 5s
-11:05:27 PM claim   worker-3 claimed demo.sleep ec162d74 (attempt 1/3)
-11:05:30 PM killed  worker-3 died while running demo.sleep ec162d74; lease left to expire
-11:05:37 PM reclaim worker-2 reclaimed 1 job(s) whose lease had expired
-11:05:37 PM claim   worker-2 claimed demo.sleep ec162d74 (attempt 2/3)
-```
