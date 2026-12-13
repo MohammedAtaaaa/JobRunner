@@ -63,5 +63,5 @@ if (demo.Enabled)
 
 app.UseAuthorization();
 app.MapControllers();
-
+app.MapGet("/", () => Results.Redirect("/dashboard"));
 app.Run();
