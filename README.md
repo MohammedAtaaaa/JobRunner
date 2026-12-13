@@ -1,4 +1,5 @@
 # JobRunner
+[![CI](https://github.com/MohammedAtaaaa/JobRunner/actions/workflows/ci.yml/badge.svg)](https://github.com/MohammedAtaaaa/JobRunner/actions/workflows/ci.yml)
 
 A background job system in .NET. You enqueue work, several workers claim it, and a job still finishes when the worker holding it dies in the middle. The interesting part is the failure path.
 
