@@ -1,4 +1,4 @@
-[12/13/26 10:17 PM] Instinct: # JobRunner
+# JobRunner
 
 A background job system in .NET. You enqueue work, several workers claim it, and a job still finishes when the worker holding it dies in the middle. The interesting part is the failure path.
 
