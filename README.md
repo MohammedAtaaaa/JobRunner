@@ -54,7 +54,7 @@ dotnet run
 Open http://localhost:5238/dashboard.
 
 `ConnectionStrings__Default` is the one setting you have to supply. Point it at an existing database instead of the compose one if you have one; `DATABASE_URL` also works, including the `postgres://` form a managed host hands you. On Windows PowerShell, set the same two names with `$env:ConnectionStrings__Default="..."`. If you would rather apply the schema yourself, run `dotnet ef database update` instead of setting `JobRunner__AutoMigrate`.
-[12/13/26 10:17 PM] Instinct: ## How it works
+## How it works
 
 ### Claim
 
@@ -118,7 +118,7 @@ A `Dead` job stays out of the queue and no worker will claim it again. `LastErro
 | `POST` | `/dashboard/jobs/{id}/retry` | Put a `Dead` job back to `Pending` |
 
 Two job types are implemented: `demo.sleep` (payload is the number of seconds) and `demo.fail` (always throws, for watching the retry path).
-[12/13/26 10:17 PM] Instinct: ## Demo mode
+## Demo mode
 
 The public deployment runs with `JobRunner__Demo__Enabled=true`. That turns on three routes, `GET /demo/state`, `POST /demo/jobs` and `POST /demo/kill`, and locks every write a stranger could loop on: `POST /jobs`, `POST /recurring` and dashboard retry answer 403. With the flag unset, which is how the committed `appsettings.json` ships, the demo routes answer 404 and the dashboard has no demo panel.
 
